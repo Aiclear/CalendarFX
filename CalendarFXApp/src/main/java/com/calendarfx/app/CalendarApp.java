@@ -16,6 +16,8 @@
 
 package com.calendarfx.app;
 
+import com.calendarfx.app.persistence.EntryPersistenceService;
+import com.calendarfx.app.view.StatisticsView;
 import com.calendarfx.model.Calendar;
 import com.calendarfx.model.Calendar.Style;
 import com.calendarfx.model.CalendarSource;
@@ -23,10 +25,14 @@ import com.calendarfx.view.CalendarView;
 import fr.brouillard.oss.cssfx.CSSFX;
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.geometry.Side;
 import javafx.scene.Scene;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
-import org.scenicview.ScenicView;
+import org.kordamp.ikonli.fontawesome.FontAwesome;
+import org.kordamp.ikonli.javafx.FontIcon;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -34,8 +40,12 @@ import java.util.Objects;
 
 public class CalendarApp extends Application {
 
+    private EntryPersistenceService persistenceService;
+
     @Override
     public void start(Stage primaryStage) {
+        persistenceService = new EntryPersistenceService();
+
         CalendarView calendarView = new CalendarView();
         calendarView.setEnableTimeZoneSupport(true);
 
@@ -69,8 +79,30 @@ public class CalendarApp extends Application {
         calendarView.getCalendarSources().setAll(familyCalendarSource);
         calendarView.setRequestedTime(LocalTime.now());
 
+        persistenceService.registerCalendarSource(familyCalendarSource);
+        persistenceService.loadEntries();
+
+        StatisticsView statisticsView = new StatisticsView();
+        statisticsView.setCalendarSources(calendarView.getCalendarSources());
+
+        Tab calendarTab = new Tab("Calendar");
+        calendarTab.setClosable(false);
+        calendarTab.setContent(calendarView);
+        FontIcon calendarIcon = new FontIcon(FontAwesome.CALENDAR);
+        calendarTab.setGraphic(calendarIcon);
+
+        Tab statisticsTab = new Tab("Statistics");
+        statisticsTab.setClosable(false);
+        statisticsTab.setContent(statisticsView);
+        FontIcon statsIcon = new FontIcon(FontAwesome.BAR_CHART);
+        statisticsTab.setGraphic(statsIcon);
+
+        TabPane tabPane = new TabPane();
+        tabPane.setSide(Side.TOP);
+        tabPane.getTabs().addAll(calendarTab, statisticsTab);
+
         StackPane stackPane = new StackPane();
-        stackPane.getChildren().addAll(calendarView); // introPane);
+        stackPane.getChildren().addAll(tabPane);
 
         Thread updateTimeThread = new Thread("Calendar: Update Time Thread") {
             @Override
@@ -82,7 +114,6 @@ public class CalendarApp extends Application {
                     });
 
                     try {
-                        // update every 10 seconds
                         sleep(10000);
                     } catch (InterruptedException e) {
                         e.printStackTrace();
@@ -111,7 +142,19 @@ public class CalendarApp extends Application {
         primaryStage.centerOnScreen();
         primaryStage.show();
 
-//        ScenicView.show(scene);
+        tabPane.getSelectionModel().selectedItemProperty().addListener((obs, oldTab, newTab) -> {
+            if (newTab == statisticsTab) {
+                statisticsView.setDate(LocalDate.now());
+            }
+        });
+    }
+
+    @Override
+    public void stop() throws Exception {
+        if (persistenceService != null) {
+            persistenceService.saveEntries();
+        }
+        super.stop();
     }
 
     public static void main(String[] args) {
