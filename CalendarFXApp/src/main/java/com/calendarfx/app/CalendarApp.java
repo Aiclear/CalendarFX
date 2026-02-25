@@ -18,25 +18,47 @@ package com.calendarfx.app;
 
 import com.calendarfx.model.Calendar;
 import com.calendarfx.model.Calendar.Style;
+import com.calendarfx.model.CalendarEvent;
 import com.calendarfx.model.CalendarSource;
-import com.calendarfx.view.CalendarView;
+import com.calendarfx.model.Entry;
 import fr.brouillard.oss.cssfx.CSSFX;
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.collections.ListChangeListener;
+import javafx.event.EventType;
 import javafx.scene.Scene;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
-import org.scenicview.ScenicView;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class CalendarApp extends Application {
 
+    private static final Logger LOGGER = Logger.getLogger(CalendarApp.class.getName());
+    
+    private TodoDataService dataService;
+    private AppCalendarView calendarView;
+    private CalendarSource familyCalendarSource;
+    private Map<String, Calendar> calendarMap = new HashMap<>();
+
     @Override
     public void start(Stage primaryStage) {
-        CalendarView calendarView = new CalendarView();
+        dataService = new TodoDataService();
+
+        calendarView = new AppCalendarView(
+                AppCalendarView.AppPage.DAY,
+                AppCalendarView.AppPage.WEEK,
+                AppCalendarView.AppPage.MONTH,
+                AppCalendarView.AppPage.YEAR,
+                AppCalendarView.AppPage.STATISTICS
+        );
         calendarView.setEnableTimeZoneSupport(true);
 
         Calendar katja = new Calendar("Katja");
@@ -63,14 +85,26 @@ public class CalendarApp extends Application {
         birthdays.setStyle(Style.STYLE6);
         holidays.setStyle(Style.STYLE7);
 
-        CalendarSource familyCalendarSource = new CalendarSource("Family");
+        familyCalendarSource = new CalendarSource("Family");
         familyCalendarSource.getCalendars().addAll(birthdays, holidays, katja, dirk, philip, jule, armin);
+
+        calendarMap.put("Katja", katja);
+        calendarMap.put("Dirk", dirk);
+        calendarMap.put("Philip", philip);
+        calendarMap.put("Jule", jule);
+        calendarMap.put("Armin", armin);
+        calendarMap.put("Birthdays", birthdays);
+        calendarMap.put("Holidays", holidays);
+
+        loadSavedEntries();
 
         calendarView.getCalendarSources().setAll(familyCalendarSource);
         calendarView.setRequestedTime(LocalTime.now());
 
+        setupAutoSave();
+
         StackPane stackPane = new StackPane();
-        stackPane.getChildren().addAll(calendarView); // introPane);
+        stackPane.getChildren().addAll(calendarView);
 
         Thread updateTimeThread = new Thread("Calendar: Update Time Thread") {
             @Override
@@ -82,12 +116,10 @@ public class CalendarApp extends Application {
                     });
 
                     try {
-                        // update every 10 seconds
                         sleep(10000);
                     } catch (InterruptedException e) {
                         e.printStackTrace();
                     }
-
                 }
             }
         };
@@ -98,7 +130,7 @@ public class CalendarApp extends Application {
 
         Scene scene = new Scene(stackPane);
         if (Boolean.getBoolean("atlantafx")) {
-            scene.getStylesheets().add(Objects.requireNonNull(CalendarView.class.getResource("atlantafx.css")).toExternalForm());
+            scene.getStylesheets().add(Objects.requireNonNull(com.calendarfx.view.CalendarView.class.getResource("atlantafx.css")).toExternalForm());
         }
 
         scene.focusOwnerProperty().addListener(it -> System.out.println("focus owner: " + scene.getFocusOwner()));
@@ -109,9 +141,83 @@ public class CalendarApp extends Application {
         primaryStage.setWidth(1300);
         primaryStage.setHeight(1000);
         primaryStage.centerOnScreen();
-        primaryStage.show();
 
-//        ScenicView.show(scene);
+        primaryStage.setOnCloseRequest(event -> {
+            LOGGER.info("Application closing, saving entries...");
+            saveEntries();
+        });
+
+        primaryStage.show();
+        
+        LOGGER.info("Application started successfully");
+    }
+
+    private void loadSavedEntries() {
+        List<TodoDataService.EntryData> savedEntries = dataService.loadEntries();
+        LOGGER.info("Loading " + savedEntries.size() + " saved entries");
+
+        for (TodoDataService.EntryData entryData : savedEntries) {
+            try {
+                Entry<?> entry = entryData.toEntry();
+                String calendarName = entryData.getCalendarName();
+
+                Calendar calendar = calendarMap.get(calendarName);
+                if (calendar != null) {
+                    calendar.addEntry(entry);
+                    LOGGER.fine("Loaded entry: " + entry.getTitle() + " to calendar: " + calendarName);
+                } else {
+                    Calendar defaultCalendar = calendarMap.get("Katja");
+                    if (defaultCalendar != null) {
+                        defaultCalendar.addEntry(entry);
+                        LOGGER.fine("Loaded entry: " + entry.getTitle() + " to default calendar (Katja)");
+                    }
+                }
+            } catch (Exception e) {
+                LOGGER.log(Level.WARNING, "Error loading entry: " + entryData.getTitle(), e);
+            }
+        }
+    }
+
+    private void setupAutoSave() {
+        for (Calendar<?> calendar : familyCalendarSource.getCalendars()) {
+            calendar.addEventHandler(CalendarEvent.ANY, this::onCalendarEvent);
+        }
+        
+        familyCalendarSource.getCalendars().addListener((ListChangeListener<Calendar>) c -> {
+            while (c.next()) {
+                if (c.wasAdded()) {
+                    for (Calendar<?> cal : c.getAddedSubList()) {
+                        cal.addEventHandler(CalendarEvent.ANY, this::onCalendarEvent);
+                    }
+                }
+            }
+        });
+        
+        LOGGER.info("Auto-save setup completed");
+    }
+    
+    private void onCalendarEvent(CalendarEvent event) {
+        EventType<?> eventType = event.getEventType();
+        if (eventType == CalendarEvent.ENTRY_CHANGED ||
+            eventType == CalendarEvent.ENTRY_CALENDAR_CHANGED ||
+            eventType == CalendarEvent.ENTRY_INTERVAL_CHANGED ||
+            eventType == CalendarEvent.ENTRY_FULL_DAY_CHANGED ||
+            eventType == CalendarEvent.ENTRY_TITLE_CHANGED ||
+            eventType == CalendarEvent.ENTRY_RECURRENCE_RULE_CHANGED) {
+            
+            LOGGER.fine("Calendar event triggered save: " + eventType);
+            Platform.runLater(this::saveEntries);
+        }
+    }
+
+    private void saveEntries() {
+        if (dataService != null && calendarView != null) {
+            try {
+                dataService.saveEntries(calendarView.getCalendarSources());
+            } catch (Exception e) {
+                LOGGER.log(Level.SEVERE, "Error saving entries", e);
+            }
+        }
     }
 
     public static void main(String[] args) {
