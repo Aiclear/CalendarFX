@@ -10,4 +10,6 @@ module com.calendarfx.app {
 
     exports com.calendarfx.app;
     exports com.calendarfx.app.persistence;
+
+    opens com.calendarfx.app.persistence to com.google.gson;
 }
