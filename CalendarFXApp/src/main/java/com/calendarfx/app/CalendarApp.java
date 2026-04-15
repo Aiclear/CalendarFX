@@ -17,6 +17,7 @@
 package com.calendarfx.app;
 
 import com.calendarfx.app.persistence.TodoPersistenceManager;
+import com.calendarfx.app.view.TodoStatisticsView;
 import com.calendarfx.model.Calendar;
 import com.calendarfx.model.Calendar.Style;
 import com.calendarfx.model.CalendarEvent;
@@ -28,6 +29,8 @@ import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.event.EventType;
 import javafx.scene.Scene;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import org.scenicview.ScenicView;
@@ -95,8 +98,27 @@ public class CalendarApp extends Application {
         calendarView.getCalendarSources().setAll(familyCalendarSource);
         calendarView.setRequestedTime(LocalTime.now());
 
+        TodoStatisticsView statisticsView = new TodoStatisticsView(familyCalendarSource);
+
+        Tab calendarTab = new Tab("日历视图");
+        calendarTab.setContent(calendarView);
+        calendarTab.setClosable(false);
+
+        Tab statisticsTab = new Tab("统计视图");
+        statisticsTab.setContent(statisticsView);
+        statisticsTab.setClosable(false);
+
+        statisticsTab.setOnSelectionChanged(event -> {
+            if (statisticsTab.isSelected()) {
+                statisticsView.refreshStatistics();
+            }
+        });
+
+        TabPane tabPane = new TabPane();
+        tabPane.getTabs().addAll(calendarTab, statisticsTab);
+
         StackPane stackPane = new StackPane();
-        stackPane.getChildren().addAll(calendarView);
+        stackPane.getChildren().addAll(tabPane);
 
         Thread updateTimeThread = new Thread("Calendar: Update Time Thread") {
             @Override
