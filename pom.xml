@@ -209,12 +209,6 @@
             </dependency>
 
             <dependency>
-                <groupId>org.openjfx</groupId>
-                <artifactId>javafx-charts</artifactId>
-                <version>${javafx.version}</version>
-            </dependency>
-
-            <dependency>
                 <groupId>com.calendarfx</groupId>
                 <artifactId>view</artifactId>
                 <version>${project.version}</version>
