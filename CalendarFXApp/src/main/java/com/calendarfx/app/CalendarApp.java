@@ -16,13 +16,17 @@
 
 package com.calendarfx.app;
 
+import com.calendarfx.app.persistence.TodoPersistenceManager;
 import com.calendarfx.model.Calendar;
 import com.calendarfx.model.Calendar.Style;
+import com.calendarfx.model.CalendarEvent;
 import com.calendarfx.model.CalendarSource;
+import com.calendarfx.model.Entry;
 import com.calendarfx.view.CalendarView;
 import fr.brouillard.oss.cssfx.CSSFX;
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.event.EventType;
 import javafx.scene.Scene;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
@@ -30,12 +34,30 @@ import org.scenicview.ScenicView;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Timer;
+import java.util.TimerTask;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class CalendarApp extends Application {
 
+    private static final Logger LOGGER = Logger.getLogger(CalendarApp.class.getName());
+    private static final long SAVE_DELAY_MS = 5000;
+
+    private TodoPersistenceManager persistenceManager;
+    private CalendarSource familyCalendarSource;
+    private Timer saveTimer;
+    private boolean savePending = false;
+
     @Override
     public void start(Stage primaryStage) {
+        persistenceManager = new TodoPersistenceManager();
+        LOGGER.log(Level.INFO, "Data storage path: {0}", persistenceManager.getDataPath());
+
         CalendarView calendarView = new CalendarView();
         calendarView.setEnableTimeZoneSupport(true);
 
@@ -63,14 +85,18 @@ public class CalendarApp extends Application {
         birthdays.setStyle(Style.STYLE6);
         holidays.setStyle(Style.STYLE7);
 
-        CalendarSource familyCalendarSource = new CalendarSource("Family");
+        familyCalendarSource = new CalendarSource("Family");
         familyCalendarSource.getCalendars().addAll(birthdays, holidays, katja, dirk, philip, jule, armin);
+
+        setupCalendarListeners();
+
+        loadSavedEntries();
 
         calendarView.getCalendarSources().setAll(familyCalendarSource);
         calendarView.setRequestedTime(LocalTime.now());
 
         StackPane stackPane = new StackPane();
-        stackPane.getChildren().addAll(calendarView); // introPane);
+        stackPane.getChildren().addAll(calendarView);
 
         Thread updateTimeThread = new Thread("Calendar: Update Time Thread") {
             @Override
@@ -82,12 +108,10 @@ public class CalendarApp extends Application {
                     });
 
                     try {
-                        // update every 10 seconds
                         sleep(10000);
                     } catch (InterruptedException e) {
                         e.printStackTrace();
                     }
-
                 }
             }
         };
@@ -111,7 +135,98 @@ public class CalendarApp extends Application {
         primaryStage.centerOnScreen();
         primaryStage.show();
 
+        primaryStage.setOnCloseRequest(event -> {
+            saveAllEntries();
+            if (saveTimer != null) {
+                saveTimer.cancel();
+            }
+        });
+
 //        ScenicView.show(scene);
+    }
+
+    private void setupCalendarListeners() {
+        for (Calendar<?> calendar : familyCalendarSource.getCalendars()) {
+            calendar.addEventHandler(this::handleCalendarEvent);
+        }
+    }
+
+    private void handleCalendarEvent(CalendarEvent event) {
+        Entry<?> entry = event.getEntry();
+        if (entry != null && entry.isRecurrence()) {
+            return;
+        }
+
+        EventType<?> eventType = event.getEventType();
+        if (event.isEntryAdded() ||
+            event.isEntryRemoved() ||
+            eventType == CalendarEvent.ENTRY_INTERVAL_CHANGED ||
+            eventType == CalendarEvent.ENTRY_TITLE_CHANGED ||
+            eventType == CalendarEvent.ENTRY_CALENDAR_CHANGED ||
+            eventType == CalendarEvent.ENTRY_FULL_DAY_CHANGED ||
+            eventType == CalendarEvent.ENTRY_LOCATION_CHANGED ||
+            eventType == CalendarEvent.CALENDAR_CHANGED) {
+
+            scheduleSave();
+        }
+    }
+
+    private void scheduleSave() {
+        savePending = true;
+
+        if (saveTimer != null) {
+            saveTimer.cancel();
+        }
+
+        saveTimer = new Timer("TodoSaveTimer", true);
+        saveTimer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                if (savePending) {
+                    Platform.runLater(() -> {
+                        saveAllEntries();
+                        savePending = false;
+                    });
+                }
+            }
+        }, SAVE_DELAY_MS);
+    }
+
+    private void saveAllEntries() {
+        List<Entry<?>> allEntries = new ArrayList<>();
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusYears(10);
+        LocalDate endDate = today.plusYears(10);
+
+        for (Calendar<?> calendar : familyCalendarSource.getCalendars()) {
+            Map<LocalDate, List<Entry<?>>> entriesMap = calendar.findEntries(
+                    startDate, endDate, java.time.ZoneId.systemDefault());
+            for (List<Entry<?>> dayEntries : entriesMap.values()) {
+                for (Entry<?> entry : dayEntries) {
+                    if (!entry.isRecurrence() && !allEntries.contains(entry)) {
+                        allEntries.add(entry);
+                    }
+                }
+            }
+        }
+
+        persistenceManager.saveTodoEntries(allEntries);
+    }
+
+    private void loadSavedEntries() {
+        List<Entry<?>> loadedEntries = persistenceManager.loadTodoEntries(familyCalendarSource);
+        LOGGER.log(Level.INFO, "Loaded {0} entries from persistence", loadedEntries.size());
+
+        for (Entry<?> entry : loadedEntries) {
+            if (entry.getCalendar() == null) {
+                if (!familyCalendarSource.getCalendars().isEmpty()) {
+                    Calendar<?> firstCalendar = familyCalendarSource.getCalendars().get(0);
+                    @SuppressWarnings("unchecked")
+                    Calendar<Object> calendar = (Calendar<Object>) firstCalendar;
+                    calendar.addEntry(entry);
+                }
+            }
+        }
     }
 
     public static void main(String[] args) {
