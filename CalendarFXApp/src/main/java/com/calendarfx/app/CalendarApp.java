@@ -17,7 +17,6 @@
 package com.calendarfx.app;
 
 import com.calendarfx.app.persistence.TodoPersistenceManager;
-import com.calendarfx.app.view.TodoStatisticsView;
 import com.calendarfx.model.Calendar;
 import com.calendarfx.model.Calendar.Style;
 import com.calendarfx.model.CalendarEvent;
@@ -27,16 +26,17 @@ import com.calendarfx.view.CalendarView;
 import fr.brouillard.oss.cssfx.CSSFX;
 import javafx.application.Application;
 import javafx.application.Platform;
+import javafx.event.EventType;
 import javafx.scene.Scene;
-import javafx.scene.control.Tab;
-import javafx.scene.control.TabPane;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import org.scenicview.ScenicView;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Timer;
 import java.util.TimerTask;
@@ -95,27 +95,8 @@ public class CalendarApp extends Application {
         calendarView.getCalendarSources().setAll(familyCalendarSource);
         calendarView.setRequestedTime(LocalTime.now());
 
-        TodoStatisticsView statisticsView = new TodoStatisticsView(familyCalendarSource);
-
-        Tab calendarTab = new Tab("日历视图");
-        calendarTab.setContent(calendarView);
-        calendarTab.setClosable(false);
-
-        Tab statisticsTab = new Tab("统计视图");
-        statisticsTab.setContent(statisticsView);
-        statisticsTab.setClosable(false);
-
-        statisticsTab.setOnSelectionChanged(event -> {
-            if (statisticsTab.isSelected()) {
-                statisticsView.refreshStatistics();
-            }
-        });
-
-        TabPane tabPane = new TabPane();
-        tabPane.getTabs().addAll(calendarTab, statisticsTab);
-
         StackPane stackPane = new StackPane();
-        stackPane.getChildren().addAll(tabPane);
+        stackPane.getChildren().addAll(calendarView);
 
         Thread updateTimeThread = new Thread("Calendar: Update Time Thread") {
             @Override
@@ -171,13 +152,14 @@ public class CalendarApp extends Application {
     }
 
     private void handleCalendarEvent(CalendarEvent event) {
-        if (event.isRecurrence()) {
+        Entry<?> entry = event.getEntry();
+        if (entry != null && entry.isRecurrence()) {
             return;
         }
 
-        CalendarEvent.EventType eventType = event.getEventType();
-        if (eventType == CalendarEvent.ENTRY_ADDED ||
-            eventType == CalendarEvent.ENTRY_REMOVED ||
+        EventType<?> eventType = event.getEventType();
+        if (event.isEntryAdded() ||
+            event.isEntryRemoved() ||
             eventType == CalendarEvent.ENTRY_INTERVAL_CHANGED ||
             eventType == CalendarEvent.ENTRY_TITLE_CHANGED ||
             eventType == CalendarEvent.ENTRY_CALENDAR_CHANGED ||
@@ -211,18 +193,22 @@ public class CalendarApp extends Application {
     }
 
     private void saveAllEntries() {
-        List<Entry<?>> allEntries = familyCalendarSource.getCalendars().stream()
-                .flatMap(calendar -> {
-                    LocalDate today = LocalDate.now();
-                    LocalDate startDate = today.minusYears(10);
-                    LocalDate endDate = today.plusYears(10);
-                    return calendar.findEntries(startDate, endDate, java.time.ZoneId.systemDefault())
-                            .values().stream()
-                            .flatMap(List::stream)
-                            .filter(entry -> !entry.isRecurrence());
-                })
-                .distinct()
-                .toList();
+        List<Entry<?>> allEntries = new ArrayList<>();
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusYears(10);
+        LocalDate endDate = today.plusYears(10);
+
+        for (Calendar<?> calendar : familyCalendarSource.getCalendars()) {
+            Map<LocalDate, List<Entry<?>>> entriesMap = calendar.findEntries(
+                    startDate, endDate, java.time.ZoneId.systemDefault());
+            for (List<Entry<?>> dayEntries : entriesMap.values()) {
+                for (Entry<?> entry : dayEntries) {
+                    if (!entry.isRecurrence() && !allEntries.contains(entry)) {
+                        allEntries.add(entry);
+                    }
+                }
+            }
+        }
 
         persistenceManager.saveTodoEntries(allEntries);
     }
